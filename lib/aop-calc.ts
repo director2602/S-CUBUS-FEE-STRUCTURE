@@ -3,6 +3,22 @@
 
 export const MONTH_NAMES = ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"] as const;
 
+// aop_staff's 12 per-month amount columns, in the same Apr..Mar order as MONTH_NAMES.
+export const STAFF_MONTH_COLUMNS = [
+  "amt_apr",
+  "amt_may",
+  "amt_jun",
+  "amt_jul",
+  "amt_aug",
+  "amt_sep",
+  "amt_oct",
+  "amt_nov",
+  "amt_dec",
+  "amt_jan",
+  "amt_feb",
+  "amt_mar"
+] as const;
+
 // Same admission-season seasonality weights as the original tool (sums to 1).
 export const MONTH_WEIGHTS = [0.14, 0.12, 0.1, 0.07, 0.06, 0.06, 0.07, 0.07, 0.06, 0.08, 0.06, 0.11];
 
@@ -32,11 +48,25 @@ export const DEFAULT_ASSUMPTIONS: Assumptions = {
 
 export type StaffRow = {
   id: string;
+  // One roster row = one person going forward (headcount stays available for the
+  // rare row that really is several identical, interchangeable staff).
+  name: string | null;
   role: string;
   department: string | null;
   headcount: number;
-  monthlySalary: number;
+  // The amount actually paid/payable to this row's headcount in each fiscal month,
+  // index 0=Apr .. 11=Mar. A departure is just 0s after someone's last paid month;
+  // their replacement is a new row with 0s before they joined — no separate
+  // start/end-month fields needed, the real monthly figures carry that directly.
+  monthlyAmounts: number[];
 };
+
+// Total annual cost for one roster row: headcount × sum of its 12 monthly amounts.
+export function staffAnnualCost(row: Pick<StaffRow, "headcount" | "monthlyAmounts">): number {
+  const hc = Number(row.headcount) || 0;
+  const monthlyTotal = (row.monthlyAmounts || []).reduce((s, v) => s + (Number(v) || 0), 0);
+  return hc * monthlyTotal;
+}
 
 export type ActualCostRow = {
   monthIndex: number;
@@ -363,8 +393,7 @@ export function computePayroll(staff: StaffRow[], revenue: number): Payroll {
   const byDeptMap = new Map<string, { department: string; headcount: number; annual: number }>();
   valid.forEach((e) => {
     const hc = e.headcount || 0;
-    const sal = e.monthlySalary || 0;
-    const annual = hc * sal * 12;
+    const annual = staffAnnualCost(e);
     totalHeadcount += hc;
     totalAnnual += annual;
     const dept = (e.department && e.department.trim()) || (e.role && e.role.trim()) || "Unspecified";
