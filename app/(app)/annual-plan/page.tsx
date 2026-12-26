@@ -4,6 +4,7 @@ import {
   DEFAULT_ASSUMPTIONS,
   currentFiscalYear,
   fiscalMonthIndex,
+  STAFF_MONTH_COLUMNS,
   type Assumptions,
   type StaffRow,
   type ActualCostRow,
@@ -56,10 +57,11 @@ export default async function AnnualPlanPage() {
 
   const staff: StaffRow[] = ((staffRows as any[]) || []).map((r) => ({
     id: r.id,
+    name: r.name,
     role: r.role,
     department: r.department,
     headcount: Number(r.headcount),
-    monthlySalary: Number(r.monthly_salary)
+    monthlyAmounts: STAFF_MONTH_COLUMNS.map((col) => Number(r[col]) || 0)
   }));
 
   const actualCosts: ActualCostRow[] = ((actualCostRows as any[]) || []).map((r) => ({
