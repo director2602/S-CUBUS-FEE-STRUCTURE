@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import {
   MONTH_NAMES,
+  STAFF_MONTH_COLUMNS,
   type Assumptions,
   type StaffRow,
   type ActualCostRow,
@@ -20,6 +21,7 @@ import {
   getQuarterlyRows,
   getWeeklyRows,
   computePayroll,
+  staffAnnualCost,
   computeCounselorPerformance,
   executiveSummary
 } from "@/lib/aop-calc";
@@ -338,27 +340,37 @@ function PeriodTable({ rows }: { rows: PeriodRow[] }) {
   );
 }
 
+// Reads a staffing CSV shaped like a real monthly payroll sheet: one row per
+// employee, with a column per fiscal month holding that month's actual amount —
+// accepts either the abbreviation (Apr) or the full name (April) for each month
+// header, and any month columns missing from the sheet (e.g. a report that only
+// goes up to the latest closed month) are simply left at 0.
 function parseStaffCSV(text: string) {
   const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
   if (lines.length === 0) return [];
   const header = lines[0].split(",").map((h) => h.trim().toLowerCase());
   const idx = {
-    role: header.findIndex((h) => h.includes("role")),
+    name: header.findIndex((h) => h.includes("name")),
+    role: header.findIndex((h) => h.includes("type") || h.includes("role")),
     department: header.findIndex((h) => h.includes("department")),
-    headcount: header.findIndex((h) => h.includes("headcount")),
-    salary: header.findIndex((h) => h.includes("salary"))
+    headcount: header.findIndex((h) => h.includes("headcount"))
   };
-  const rows: { role: string; department: string; headcount: number; monthlySalary: number }[] = [];
+  // Match each header cell against the Apr..Mar abbreviations as a prefix, so
+  // both "Apr" and "April" (and any other full/short spelling) resolve the same way.
+  const monthCols = MONTH_NAMES.map((abbr) => header.findIndex((h) => h.startsWith(abbr.toLowerCase())));
+  const rows: { name: string; role: string; department: string; headcount: number; monthlyAmounts: number[] }[] = [];
   for (let i = 1; i < lines.length; i++) {
     const cells = lines[i].split(",").map((c) => c.trim());
+    const name = idx.name >= 0 ? cells[idx.name] : "";
     const role = idx.role >= 0 ? cells[idx.role] : "";
-    const salary = idx.salary >= 0 ? parseFloat(cells[idx.salary]) || 0 : 0;
-    if (!role || !salary) continue;
+    if (!name && !role) continue; // blank / totals row
+    const monthlyAmounts = monthCols.map((colIdx) => (colIdx >= 0 ? parseFloat(cells[colIdx]) || 0 : 0));
     rows.push({
+      name,
       role,
       department: idx.department >= 0 ? cells[idx.department] || "" : "",
       headcount: idx.headcount >= 0 ? parseFloat(cells[idx.headcount]) || 1 : 1,
-      monthlySalary: salary
+      monthlyAmounts
     });
   }
   return rows;
@@ -464,8 +476,22 @@ export default function AnnualPlanClient(props: Props) {
     setStaff((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch, _dirty: true } : r)));
     setStaffMsg(null);
   }
+  function updateStaffMonth(idx: number, monthIdx: number, value: number) {
+    setStaff((prev) =>
+      prev.map((r, i) => {
+        if (i !== idx) return r;
+        const monthlyAmounts = [...r.monthlyAmounts];
+        monthlyAmounts[monthIdx] = value;
+        return { ...r, monthlyAmounts, _dirty: true };
+      })
+    );
+    setStaffMsg(null);
+  }
   function addStaffRow() {
-    setStaff((prev) => [...prev, { id: crypto.randomUUID(), role: "", department: "", headcount: 1, monthlySalary: 0, _isNew: true, _dirty: true }]);
+    setStaff((prev) => [
+      ...prev,
+      { id: crypto.randomUUID(), name: "", role: "", department: "", headcount: 1, monthlyAmounts: Array(12).fill(0), _isNew: true, _dirty: true }
+    ]);
   }
   function removeStaffRow(idx: number) {
     const row = staff[idx];
@@ -479,7 +505,7 @@ export default function AnnualPlanClient(props: Props) {
     reader.onload = () => {
       const parsed = parseStaffCSV(String(reader.result || ""));
       if (parsed.length === 0) {
-        setStaffMsg({ type: "error", text: "No valid rows found — check the Role and MonthlySalaryPerEmployee columns." });
+        setStaffMsg({ type: "error", text: "No valid rows found — check the Name/Type columns and the month columns (Apr..Mar or April..March)." });
         return;
       }
       setStaff((prev) => [...prev, ...parsed.map((p) => ({ id: crypto.randomUUID(), ...p, _isNew: true, _dirty: true }))]);
@@ -501,15 +527,21 @@ export default function AnnualPlanClient(props: Props) {
     }
     const dirty = staff.filter((s) => s._dirty);
     if (dirty.length) {
-      const payload = dirty.map((s) => ({
-        id: s.id,
-        fiscal_year: props.fiscalYear,
-        role: s.role,
-        department: s.department || null,
-        headcount: s.headcount,
-        monthly_salary: s.monthlySalary,
-        sort_order: staff.indexOf(s)
-      }));
+      const payload = dirty.map((s) => {
+        const row: Record<string, unknown> = {
+          id: s.id,
+          fiscal_year: props.fiscalYear,
+          name: s.name || null,
+          role: s.role,
+          department: s.department || null,
+          headcount: s.headcount,
+          sort_order: staff.indexOf(s)
+        };
+        STAFF_MONTH_COLUMNS.forEach((col, i) => {
+          row[col] = s.monthlyAmounts[i] || 0;
+        });
+        return row;
+      });
       const { error } = await supabase.from("aop_staff").upsert(payload, { onConflict: "id" });
       if (error) {
         setStaffSaving(false);
@@ -1067,13 +1099,18 @@ export default function AnnualPlanClient(props: Props) {
           </div>
 
           <div style={{ overflowX: "auto" }}>
-            <table className="data" style={{ minWidth: 760 }}>
+            <table className="data" style={{ minWidth: 1500 }}>
               <thead>
                 <tr>
-                  <th style={{ minWidth: 160 }}>Role</th>
-                  <th style={{ minWidth: 140 }}>Department</th>
+                  <th style={{ minWidth: 150 }}>Name</th>
+                  <th style={{ minWidth: 120 }}>Type</th>
+                  <th style={{ minWidth: 120 }}>Department</th>
                   <th style={{ textAlign: "right" }}>Headcount</th>
-                  <th style={{ textAlign: "right" }}>Monthly salary / employee</th>
+                  {MONTH_NAMES.map((m) => (
+                    <th key={m} style={{ textAlign: "right", minWidth: 86 }}>
+                      {m}
+                    </th>
+                  ))}
                   <th style={{ textAlign: "right" }}>Annual cost</th>
                   <th></th>
                 </tr>
@@ -1082,7 +1119,10 @@ export default function AnnualPlanClient(props: Props) {
                 {staff.map((s, idx) => (
                   <tr key={s.id}>
                     <td>
-                      <input value={s.role} onChange={(e) => updateStaffRow(idx, { role: e.target.value })} placeholder="e.g. Physics Faculty" />
+                      <input value={s.name || ""} onChange={(e) => updateStaffRow(idx, { name: e.target.value })} placeholder="e.g. Vaishali" />
+                    </td>
+                    <td>
+                      <input value={s.role} onChange={(e) => updateStaffRow(idx, { role: e.target.value })} placeholder="e.g. Teacher" />
                     </td>
                     <td>
                       <input value={s.department || ""} onChange={(e) => updateStaffRow(idx, { department: e.target.value })} placeholder="e.g. Academic" />
@@ -1097,17 +1137,19 @@ export default function AnnualPlanClient(props: Props) {
                         style={{ textAlign: "right" }}
                       />
                     </td>
-                    <td>
-                      <input
-                        className="money-input"
-                        type="number"
-                        min={0}
-                        value={s.monthlySalary}
-                        onChange={(e) => updateStaffRow(idx, { monthlySalary: parseFloat(e.target.value) || 0 })}
-                        style={{ textAlign: "right" }}
-                      />
-                    </td>
-                    <td className="amt">{formatINR(s.headcount * s.monthlySalary * 12)}</td>
+                    {MONTH_NAMES.map((m, mi) => (
+                      <td key={m}>
+                        <input
+                          className="money-input"
+                          type="number"
+                          min={0}
+                          value={s.monthlyAmounts[mi] || 0}
+                          onChange={(e) => updateStaffMonth(idx, mi, parseFloat(e.target.value) || 0)}
+                          style={{ textAlign: "right" }}
+                        />
+                      </td>
+                    ))}
+                    <td className="amt">{formatINR(staffAnnualCost(s))}</td>
                     <td>
                       <button className="reset-btn" onClick={() => removeStaffRow(idx)}>
                         Remove
@@ -1118,6 +1160,11 @@ export default function AnnualPlanClient(props: Props) {
               </tbody>
             </table>
           </div>
+          <p className="comp-hint" style={{ marginTop: 8 }}>
+            Payroll is month by month, per person &mdash; so someone leaving mid-year is just 0 in every month after the one they
+            left, and whoever replaces them is a new row with 0 in every month before they joined. No separate start/end dates to
+            keep in sync; the real monthly figures carry that directly.
+          </p>
 
           <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", marginTop: 16 }}>
             <button className="btn secondary small" onClick={addStaffRow}>
@@ -1129,11 +1176,24 @@ export default function AnnualPlanClient(props: Props) {
             </label>
             <button
               className="reset-btn"
-              onClick={() => downloadText("Role,Department,Headcount,MonthlySalaryPerEmployee\nTeacher,Academic,5,45000\nCounselor,Admissions,3,32000\n", "staff-roster-template.csv")}
+              onClick={() =>
+                downloadText(
+                  "Name,Type,Department,April,May,June,July,August,September,October,November,December,January,February,March\n" +
+                    "Vaishali,Teacher,Academic,107474,107474,107474,107474,107474,107474,107474,107474,107474,107474,107474,107474\n" +
+                    "Shubham Awasthi,Admin,Office management,17253,28755,28755,28755,28755,28755,28755,0,0,0,0,0\n" +
+                    "Bhavika,Teacher,Academic,0,0,0,0,0,0,0,37500,37500,37500,37500,37500\n",
+                  "staff-roster-template.csv"
+                )
+              }
             >
               Download template
             </button>
           </div>
+          <p className="comp-hint" style={{ marginTop: 6 }}>
+            One row per employee. Month columns accept the short (Apr) or full (April) name and can be left out if you only track
+            up to the latest closed month — missing or blank cells count as 0. The sample shows someone on a flat salary all year
+            (Vaishali), someone who left after October (Shubham), and someone who joined in November (Bhavika).
+          </p>
 
           <div style={{ height: 1, background: "var(--line)", margin: "20px 0" }} />
           {staffMsg && <div className={staffMsg.type === "error" ? "error-text" : "success-text"} style={{ marginBottom: 12 }}>{staffMsg.text}</div>}
