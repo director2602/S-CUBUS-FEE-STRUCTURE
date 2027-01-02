@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
@@ -749,4 +748,1154 @@ export default function AopActualsPage() {
     { label: "Fee collection", target: "≥95% green / 90–94% amber / <90% red", kpi: "Collected ÷ Billed", actual: act.collectionEff != null ? fmtPct(act.collectionEff) : "—", rag: ragHigherBetter(act.collectionEff, 0.95, 0.9), owner: "Finance", freq: "Weekly" },
     { label: "Scholarship / discount", target: "≤10% green / 10–15% amber / >15% red", kpi: "Scholarship ÷ Gross fee", actual: act.discountPct != null ? fmtPct(act.discountPct) : "—", rag: ragLowerBetter(act.discountPct, 0.1, 0.15), owner: "Director", freq: "Monthly" },
     { label: "Teaching cost", target: `${assumptions.teaching_pct}% of revenue (per Annual Plan)`, kpi: "Set by the Annual Plan assumptions", actual: "Per Plan", rag: { cls: "good", label: "Per Plan" }, owner: "Director", freq: "Monthly" },
-    { label: "Marketing cost", target:
+    { label: "Marketing cost", target: `${assumptions.marketing_pct}% of revenue (per Annual Plan)`, kpi: "Set by the Annual Plan assumptions", actual: "Per Plan", rag: { cls: "good", label: "Per Plan" }, owner: "Marketing", freq: "Monthly" },
+    { label: "Admin cost", target: `${assumptions.admin_pct}% of revenue (per Annual Plan)`, kpi: "Set by the Annual Plan assumptions", actual: "Per Plan", rag: { cls: "good", label: "Per Plan" }, owner: "Admin", freq: "Monthly" },
+    { label: "Debt servicing", target: "PNB term loan ₹35L + CC limit ₹1.25Cr @ 10%", kpi: "Finance cost ÷ EBITDA", actual: fmtPct(plan.ebitda > 0 ? plan.financeCost / plan.ebitda : null), rag: ragLowerBetter(plan.ebitda > 0 ? plan.financeCost / plan.ebitda : null, 0.1, 0.2), owner: "Director", freq: "Monthly" }
+  ];
+
+  const collRows: { label: string; target: string; kpi: string; actual: string; rag: Rag; owner: string; freq: string }[] = [
+    { label: "Collection efficiency", target: "≥95%", kpi: "Collected ÷ Billed", actual: act.collectionEff != null ? fmtPct(act.collectionEff) : "—", rag: ragHigherBetter(act.collectionEff, 0.95, 0.85), owner: "Finance", freq: "Weekly" },
+    { label: "Scholarship / discount", target: "≤10%", kpi: "Scholarship ÷ Gross fee", actual: act.discountPct != null ? fmtPct(act.discountPct) : "—", rag: ragLowerBetter(act.discountPct, 0.1, 0.15), owner: "Director", freq: "Monthly" },
+    { label: "Cash reserve", target: "≥3 months opex", kpi: "Cash balance ÷ Monthly opex", actual: "—", rag: { cls: "warning", label: "No data source yet" }, owner: "Director", freq: "Monthly" },
+    { label: "Refund rate", target: "<2%", kpi: "Refunds ÷ Billed", actual: "—", rag: { cls: "warning", label: "No data source yet" }, owner: "Finance", freq: "Monthly" }
+  ];
+
+  function scenarioProfit(students: number, arpu: number) {
+    const revenueLakh = (students * arpu) / 100000;
+    const marketingLakh = (revenueLakh * assumptions.marketing_pct) / 100;
+    const teachingLakh = (revenueLakh * assumptions.teaching_pct) / 100;
+    const adminLakh = (revenueLakh * assumptions.admin_pct) / 100;
+    const profit = revenueLakh - teachingLakh - marketingLakh - adminLakh - plan.fixedForBreakevenLakh;
+    return { revenueLakh, marketingLakh, teachingLakh, adminLakh, profit };
+  }
+  const SCENARIOS = [
+    { label: "Downside", students: Math.round(plan.totalStudents * 0.75), arpu: Math.round(plan.blendedArpu * 0.9), action: "Freeze hiring; cut discretionary marketing to protect margin" },
+    { label: "Base (plan)", students: plan.totalStudents, arpu: plan.blendedArpu, action: `Run the ${selectedFY} plan as built` },
+    { label: "Upside", students: Math.round(plan.totalStudents * 1.17), arpu: Math.round(plan.blendedArpu * 1.05), action: "Add faculty/batches only after occupancy confirms the extra demand is real" }
+  ];
+
+  const staffAnnualTotal = staff.reduce((s, r) => s + staffRowAnnualCost(r), 0) / 100000;
+
+  return (
+    <div style={{ background: T.pagePlane, minHeight: "100vh" }}>
+      <div style={{ maxWidth: 1140, margin: "0 auto", padding: "24px 20px 60px", fontFamily: "system-ui, sans-serif", color: T.textPrimary }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, marginBottom: 4, flexWrap: "wrap" }}>
+          <div>
+            <h1 style={{ fontSize: 20, margin: 0 }}>Annual Operating Plan &mdash; Expectations vs Actuals</h1>
+            <p style={{ color: T.textSecondary, fontSize: 13, marginTop: 6, marginBottom: 0 }}>
+              Director &amp; Owner only. Viewing fiscal year <strong>{selectedFY}</strong>
+              {assumptionsMeta.source === "saved" && " — plan figures load live from the saved Annual Plan assumptions"}
+              {assumptionsMeta.source === "projected" &&
+                ` — no plan saved yet for ${selectedFY}; figures below are projected from ${assumptionsMeta.baseYear}'s plan at its ${assumptions.growth_rate}% growth-rate assumption`}
+              {assumptionsMeta.source === "default" && " — no saved plan or earlier year found; showing template defaults"}; actuals load
+              live from admissions &mdash; last refreshed {asOf}.
+            </p>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: T.textSecondary }}>
+              Fiscal year
+              <select
+                value={selectedFY}
+                onChange={(e) => setSelectedFY(e.target.value)}
+                style={{
+                  border: `1px solid ${T.border}`,
+                  background: T.surface,
+                  color: T.textPrimary,
+                  borderRadius: 8,
+                  padding: "6px 10px",
+                  fontSize: 12.5,
+                  fontWeight: 600
+                }}
+              >
+                {FY_OPTIONS.map((fy) => (
+                  <option key={fy} value={fy}>
+                    {fy}
+                    {fy === currentFiscalYear() ? " (current)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              onClick={toggleDark}
+              style={{
+                flexShrink: 0,
+                border: `1px solid ${T.border}`,
+                background: T.surface,
+                color: T.textPrimary,
+                borderRadius: 999,
+                padding: "6px 14px",
+                fontSize: 12.5,
+                fontWeight: 600,
+                cursor: "pointer"
+              }}
+            >
+              {dark ? "☀ Light mode" : "☾ Dark mode"}
+            </button>
+          </div>
+        </div>
+
+        {assumptionsMeta.source === "projected" && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+              background: T.surfaceAlt,
+              border: `1px solid ${T.border}`,
+              borderRadius: 10,
+              padding: "10px 14px",
+              marginTop: 14,
+              marginBottom: 4,
+              fontSize: 12.5,
+              color: T.textSecondary
+            }}
+          >
+            <span>
+              Showing a <strong>projection</strong> for {selectedFY} &mdash; {assumptions.students} students at {assumptionsMeta.baseYear}
+              &rsquo;s {assumptions.growth_rate}% growth-rate assumption, fees and cost ratios carried forward unchanged. Nothing is saved
+              yet.
+            </span>
+            <button
+              onClick={saveProjectedAsPlan}
+              disabled={saveStatus === "saving"}
+              style={{
+                flexShrink: 0,
+                border: "none",
+                background: T.good,
+                color: "#ffffff",
+                borderRadius: 999,
+                padding: "6px 14px",
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: saveStatus === "saving" ? "default" : "pointer"
+              }}
+            >
+              {saveStatus === "saving" ? "Saving…" : saveStatus === "saved" ? "Saved ✓" : `Save this as the Annual Plan for ${selectedFY}`}
+            </button>
+          </div>
+        )}
+        {saveStatus === "error" && <p style={{ color: T.critical, fontSize: 12.5, marginTop: 8 }}>Couldn&rsquo;t save &mdash; please try again.</p>}
+        {assumptionsMeta.source === "default" && (
+          <div
+            style={{
+              background: T.surfaceAlt,
+              border: `1px solid ${T.border}`,
+              borderRadius: 10,
+              padding: "10px 14px",
+              marginTop: 14,
+              marginBottom: 4,
+              fontSize: 12.5,
+              color: T.textSecondary
+            }}
+          >
+            No Annual Plan has been saved for {selectedFY} and there&rsquo;s no earlier year to project from, so this is showing template
+            default numbers. Set real assumptions on the Annual Plan page.
+          </div>
+        )}
+
+        <Section T={T} title="Expectations vs Actuals" kicker="Reality check">
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, marginBottom: 20 }}>
+            <Tile T={T} label="Students (to date)" value={`${act.totals.students} / ${fmtLakh(exp.students, 0)} expected`} rag={studentsRag} />
+            <Tile T={T} label="Revenue excl. GST (to date)" value={`${fmtLakh(actualToDate.revenueLakh, 2)} L`} sub={`vs ${fmtLakh(planToDate.revenueLakh, 2)} L expected`} rag={revenueRag} />
+            <Tile T={T} label="GST collected" value={`${fmtLakh(act.totals.gstAmount / 100000, 2)} L`} sub="pass-through, not revenue" />
+            <Tile T={T} label="Collected (cash, incl. GST)" value={`${fmtLakh(act.totals.collected / 100000, 2)} L`} sub={act.collectionEff != null ? `Collection efficiency ${fmtPct(act.collectionEff)}` : "—"} />
+            <Tile T={T} label="Scholarship / discount" value={fmtPct(act.discountPct)} />
+            <Tile T={T} label="Actual blended ARPU" value={act.arpu != null ? fmtINR(act.arpu) : "—"} sub={`plan target ${fmtINR(plan.blendedArpu)}`} />
+            <Tile T={T} label="EBITDA (to date)" value={`${fmtLakh(actualToDate.ebitda, 2)} L`} sub={`vs ${fmtLakh(planToDate.ebitda, 2)} L plan`} rag={ebitdaRag} />
+            <Tile T={T} label="PAT (to date)" value={`${fmtLakh(actualToDate.pat, 2)} L`} sub={`vs ${fmtLakh(planToDate.pat, 2)} L plan`} rag={patRag} />
+          </div>
+
+          <table style={tableStyle(T)}>
+            <thead>
+              <tr>
+                <th style={th(T)}>Program</th>
+                <th style={thNum(T)}>Students</th>
+                <th style={thNum(T)}>Revenue excl. GST (₹L)</th>
+                <th style={thNum(T)}>GST (₹L)</th>
+                <th style={thNum(T)}>Collected (₹L)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(act.byProgram).map(([name, a]) => (
+                <tr key={name}>
+                  <td style={td(T)}>{name}</td>
+                  <td style={tdNum(T)}>{a.students}</td>
+                  <td style={tdNum(T)}>{fmtLakh(a.netExclGst / 100000, 2)}</td>
+                  <td style={tdNum(T)}>{fmtLakh(a.gstAmount / 100000, 2)}</td>
+                  <td style={tdNum(T)}>{fmtLakh(a.collected / 100000, 2)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr style={{ fontWeight: 700 }}>
+                <td style={td(T)}>Total (actual, live)</td>
+                <td style={tdNum(T)}>{act.totals.students}</td>
+                <td style={tdNum(T)}>{fmtLakh(act.totals.netExclGst / 100000, 2)}</td>
+                <td style={tdNum(T)}>{fmtLakh(act.totals.gstAmount / 100000, 2)}</td>
+                <td style={tdNum(T)}>{fmtLakh(act.totals.collected / 100000, 2)}</td>
+              </tr>
+            </tfoot>
+          </table>
+
+          <RagChartBlock T={T} title="Cumulative students: Expected (plan) vs Actual (live)" status={studentsRag}>
+            <LineChart
+              T={T}
+              xLabels={MONTH_NAMES}
+              expected={{ name: "Expected", values: expStudentsSeries }}
+              actual={{ name: "Actual", values: actualSeries.students, status: studentsRag.cls }}
+              includeZero
+            />
+          </RagChartBlock>
+          <RagChartBlock T={T} title="Cumulative revenue excl. GST (₹L): Expected (plan) vs Actual (live)" status={revenueRag}>
+            <LineChart
+              T={T}
+              xLabels={MONTH_NAMES}
+              expected={{ name: "Expected", values: expRevSeries }}
+              actual={{ name: "Actual", values: actualSeries.revenue, status: revenueRag.cls }}
+              includeZero
+            />
+          </RagChartBlock>
+          <p style={noteStyle(T)}>
+            The Actual line is colour-coded to its current RAG status (green = on track ≥95% of plan-to-date, amber = watch
+            75&ndash;94%, red = behind &lt;75%) and stops at today &mdash; nothing is projected into months that
+            haven&rsquo;t happened yet.
+          </p>
+        </Section>
+
+        <Section T={T} title="Plan vs Actual P&L (₹ lakh, year-to-date)" kicker="Actuals">
+          <table style={tableStyle(T)}>
+            <thead>
+              <tr>
+                <th style={th(T)}>Line item</th>
+                <th style={thNum(T)}>Plan (to date)</th>
+                <th style={thNum(T)}>Actual (to date)</th>
+                <th style={th(T)}>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td style={td(T)}>Revenue (excl. GST)</td>
+                <td style={tdNum(T)}>{fmtLakh(planToDate.revenueLakh, 2)}</td>
+                <td style={tdNum(T)}>{fmtLakh(actualToDate.revenueLakh, 2)}</td>
+                <td style={td(T)}>
+                  <Badge T={T} rag={revenueRag} />
+                </td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Operating cost (teaching + marketing + admin + fixed)</td>
+                <td style={tdNum(T)}>{fmtLakh(-planToDate.opex, 2)}</td>
+                <td style={tdNum(T)}>{fmtLakh(-actualToDate.opex, 2)}</td>
+                <td style={td(T)}>
+                  <span style={{ fontSize: 11, color: T.muted }}>{costsBasis.source === "live" ? "Live actuals" : "Estimated (time-prorated)"}</span>
+                </td>
+              </tr>
+              <tr style={{ fontWeight: 700 }}>
+                <td style={td(T)}>EBITDA</td>
+                <td style={tdNum(T)}>{fmtLakh(planToDate.ebitda, 2)}</td>
+                <td style={tdNum(T)}>{fmtLakh(actualToDate.ebitda, 2)}</td>
+                <td style={td(T)}>
+                  <Badge T={T} rag={ebitdaRag} />
+                </td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Finance cost (term loan + CC interest, time-prorated)</td>
+                <td style={tdNum(T)}>{fmtLakh(-planToDate.financeCost, 2)}</td>
+                <td style={tdNum(T)}>{fmtLakh(-actualToDate.financeCost, 2)}</td>
+                <td style={td(T)} />
+              </tr>
+              <tr style={{ fontWeight: 700 }}>
+                <td style={td(T)}>PBT</td>
+                <td style={tdNum(T)}>{fmtLakh(planToDate.pbt, 2)}</td>
+                <td style={tdNum(T)}>{fmtLakh(actualToDate.pbt, 2)}</td>
+                <td style={td(T)}>
+                  <Badge T={T} rag={pbtRag} />
+                </td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Estimated tax (@ {assumptions.tax_rate}% of PBT)</td>
+                <td style={tdNum(T)}>{fmtLakh(-planToDate.taxAmount, 2)}</td>
+                <td style={tdNum(T)}>{fmtLakh(-actualToDate.taxAmount, 2)}</td>
+                <td style={td(T)} />
+              </tr>
+              <tr style={{ fontWeight: 700 }}>
+                <td style={td(T)}>PAT</td>
+                <td style={tdNum(T)}>{fmtLakh(planToDate.pat, 2)}</td>
+                <td style={tdNum(T)}>{fmtLakh(actualToDate.pat, 2)}</td>
+                <td style={td(T)}>
+                  <Badge T={T} rag={patRag} />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <RagChartBlock T={T} title="EBITDA · PBT · PAT — Plan (to date) vs Actual (to date), ₹L" status={ebitdaRag}>
+            <GroupedBarChart
+              T={T}
+              labels={["EBITDA", "PBT", "PAT"]}
+              planValues={[planToDate.ebitda, planToDate.pbt, planToDate.pat]}
+              actualValues={[actualToDate.ebitda, actualToDate.pbt, actualToDate.pat]}
+              actualStatus={[ebitdaRag.cls, pbtRag.cls, patRag.cls]}
+            />
+          </RagChartBlock>
+          <p style={noteStyle(T)}>
+            {costsBasis.source === "live"
+              ? "Cost actuals come from the Annual Plan's logged monthly actual costs."
+              : "No monthly actual costs have been logged yet for this fiscal year, so the Actual cost line above is estimated by time-prorating the Annual Plan's cost assumptions to today's date. Log actual costs on the Annual Plan page to replace this estimate with real figures automatically."}{" "}
+            Revenue and student counts are always live from admissions &mdash; never estimated. Finance cost (PNB term loan ₹{LOAN_PRINCIPAL_L}L
+            @ {LOAN_RATE_PCT}% + CC ₹{CC_USED_L}L utilised of ₹{CC_LIMIT_L}L limit @ {CC_RATE_PCT}%) is not yet tracked in the Annual Plan tables, so it
+            is modeled here as a fixed annual constant, time-prorated.
+          </p>
+        </Section>
+
+        <Section
+          T={T}
+          title="Annual Plan Assumptions"
+          kicker={
+            assumptionsMeta.source === "saved"
+              ? "Live from Annual Plan"
+              : assumptionsMeta.source === "projected"
+              ? `Projected from ${assumptionsMeta.baseYear}`
+              : "Defaults — no saved plan found"
+          }
+        >
+          <table style={tableStyle(T)}>
+            <tbody>
+              <tr>
+                <td style={td(T)}>Fiscal year</td>
+                <td style={tdNum(T)}>{assumptions.fiscal_year}</td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Target students</td>
+                <td style={tdNum(T)}>{assumptions.students}</td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Average fee (blended ARPU)</td>
+                <td style={tdNum(T)}>{fmtINR(assumptions.avg_fee)}</td>
+              </tr>
+              <tr>
+                <td style={td(T)}>YoY growth rate assumption</td>
+                <td style={tdNum(T)}>{fmtPct(assumptions.growth_rate / 100)}</td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Teaching cost</td>
+                <td style={tdNum(T)}>
+                  {fmtPct(assumptions.teaching_pct / 100)} of revenue ({fmtLakh(plan.teachingLakh, 2)} L)
+                </td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Marketing cost</td>
+                <td style={tdNum(T)}>
+                  {fmtPct(assumptions.marketing_pct / 100)} of revenue ({fmtLakh(plan.marketingLakh, 2)} L)
+                </td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Admin cost</td>
+                <td style={tdNum(T)}>
+                  {fmtPct(assumptions.admin_pct / 100)} of revenue ({fmtLakh(plan.adminLakh, 2)} L)
+                </td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Rent</td>
+                <td style={tdNum(T)}>
+                  {fmtINR(assumptions.rent_monthly)}/month ({fmtLakh(plan.rentAnnualLakh, 2)} L/yr)
+                </td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Other fixed overheads</td>
+                <td style={tdNum(T)}>
+                  {fmtINR(assumptions.other_fixed_monthly)}/month ({fmtLakh(plan.otherFixedAnnualLakh, 2)} L/yr)
+                </td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Tax rate</td>
+                <td style={tdNum(T)}>{fmtPct(assumptions.tax_rate / 100)}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p style={noteStyle(T)}>
+            These figures are read live from the same Annual Plan assumptions you maintain on the Annual Plan page &mdash;
+            change them there and this page updates automatically. Debt (PNB term loan, cash credit) is not yet part of
+            the Annual Plan assumptions table, so it stays a fixed input on this page for now.
+          </p>
+          {staff.length > 0 && (
+            <>
+              <h3 style={{ fontSize: 13, color: T.textSecondary, margin: "18px 0 8px" }}>Staffing plan (reference, from Annual Plan)</h3>
+              <table style={tableStyle(T)}>
+                <thead>
+                  <tr>
+                    <th style={th(T)}>Name</th>
+                    <th style={th(T)}>Role</th>
+                    <th style={th(T)}>Department</th>
+                    <th style={thNum(T)}>Headcount</th>
+                    <th style={thNum(T)}>Avg. monthly</th>
+                    <th style={thNum(T)}>Annual (₹L)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {staff.map((s) => {
+                    const annual = staffRowAnnualCost(s);
+                    return (
+                      <tr key={s.id}>
+                        <td style={td(T)}>{s.name || "—"}</td>
+                        <td style={td(T)}>{s.role}</td>
+                        <td style={td(T)}>{s.department || "—"}</td>
+                        <td style={tdNum(T)}>{s.headcount}</td>
+                        <td style={tdNum(T)}>{fmtINR(annual / 12)}</td>
+                        <td style={tdNum(T)}>{fmtLakh(annual / 100000, 2)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr style={{ fontWeight: 700 }}>
+                    <td style={td(T)} colSpan={5}>
+                      Total
+                    </td>
+                    <td style={tdNum(T)}>{fmtLakh(staffAnnualTotal, 2)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+              <p style={noteStyle(T)}>
+                &ldquo;Avg. monthly&rdquo; is this row&rsquo;s annual cost spread evenly over 12 months &mdash; actual month-to-month pay can
+                vary (new joiners, departures, bonuses), so it won&rsquo;t always match any single month&rsquo;s real figure.
+              </p>
+              <p style={noteStyle(T)}>Shown for reference only &mdash; this staffing list is informational and isn&rsquo;t yet reconciled into the Teaching cost % above.</p>
+            </>
+          )}
+        </Section>
+
+        <Section T={T} title="Year-over-Year Growth" kicker="Across fiscal years">
+          <p style={noteStyle(T)}>
+            Actuals below are counted only up to the same point in each year&rsquo;s own fiscal calendar as today
+            ({fmtLakh(currentRealProg, 1)} months into {currentFiscalYear()}), so a completed historical year isn&rsquo;t compared
+            full-year against a current year that&rsquo;s still in progress.
+          </p>
+          <table style={tableStyle(T)}>
+            <thead>
+              <tr>
+                <th style={th(T)}>Fiscal Year</th>
+                <th style={thNum(T)}>Plan Students (full yr)</th>
+                <th style={thNum(T)}>Actual Students (YTD)</th>
+                <th style={thNum(T)}>Plan Revenue ₹L (full yr)</th>
+                <th style={thNum(T)}>Actual Revenue ₹L (YTD)</th>
+                <th style={thNum(T)}>YoY Plan Growth</th>
+                <th style={thNum(T)}>YoY Actual Growth</th>
+                <th style={th(T)}>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {yearSummaries.map((y, i) => {
+                const prevY = i > 0 ? yearSummaries[i - 1] : null;
+                const planGrowth = prevY ? yoyGrowth(y.planRevenueLakh, prevY.planRevenueLakh) : null;
+                const actualGrowth = prevY ? yoyGrowth(y.ytdActualRevenueLakh, prevY.ytdActualRevenueLakh) : null;
+                const yRag = ragHigherBetter(y.ytdPlanRevenueLakh > 0 ? y.ytdActualRevenueLakh / y.ytdPlanRevenueLakh : null, 0.95, 0.75);
+                return (
+                  <tr key={y.fy} style={y.fy === selectedFY ? { background: T.surfaceAlt } : undefined}>
+                    <td style={td(T)}>
+                      {y.fy}
+                      {y.meta.source === "projected" && (
+                        <span style={{ fontSize: 10, color: T.muted, marginLeft: 6 }}>(projected)</span>
+                      )}
+                      {y.meta.source === "default" && <span style={{ fontSize: 10, color: T.muted, marginLeft: 6 }}>(no plan)</span>}
+                    </td>
+                    <td style={tdNum(T)}>{y.planStudents}</td>
+                    <td style={tdNum(T)}>{y.ytdActualStudents}</td>
+                    <td style={tdNum(T)}>{fmtLakh(y.planRevenueLakh, 2)}</td>
+                    <td style={tdNum(T)}>{fmtLakh(y.ytdActualRevenueLakh, 2)}</td>
+                    <td style={tdNum(T)}>{planGrowth != null ? fmtPct(planGrowth) : "—"}</td>
+                    <td style={tdNum(T)}>{actualGrowth != null ? fmtPct(actualGrowth) : "—"}</td>
+                    <td style={td(T)}>
+                      <Badge T={T} rag={yRag} />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <RagChartBlock
+            T={T}
+            title="Revenue by fiscal year — Plan (full year) vs Actual (year-to-date), ₹L"
+            status={{ cls: "good", label: "" }}
+            hideBadge
+          >
+            <GroupedBarChart
+              T={T}
+              labels={yearSummaries.map((y) => y.fy)}
+              planValues={yearSummaries.map((y) => y.planRevenueLakh)}
+              actualValues={yearSummaries.map((y) => y.ytdActualRevenueLakh)}
+              actualStatus={yearSummaries.map(
+                (y) => ragHigherBetter(y.ytdPlanRevenueLakh > 0 ? y.ytdActualRevenueLakh / y.ytdPlanRevenueLakh : null, 0.95, 0.75).cls
+              )}
+            />
+          </RagChartBlock>
+          <p style={noteStyle(T)}>
+            YoY Plan Growth compares each year&rsquo;s full annual plan ambition to the previous year&rsquo;s. YoY Actual Growth compares
+            live admissions counted to the same point in the fiscal year across years, so it stays fair while the current year is still in
+            progress. Years with no saved Annual Plan show a projection based on the latest saved year&rsquo;s growth-rate assumption &mdash;
+            select that year above and use &ldquo;Save this as the Annual Plan&rdquo; to lock it in. Actual EBITDA/PBT/PAT aren&rsquo;t
+            compared year-over-year yet because no monthly actual costs have been logged in any year so far &mdash; once they are, this
+            section can be extended the same way.
+          </p>
+        </Section>
+
+        <Section T={T} title="Annual Operating P&L (plan run-rate, ₹ lakh)" kicker="Full-year plan">
+          <table style={tableStyle(T)}>
+            <tbody>
+              <tr>
+                <td style={td(T)}>Revenue</td>
+                <td style={tdNum(T)}>{fmtLakh(plan.revenueLakh, 2)}</td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Teaching cost</td>
+                <td style={tdNum(T)}>{fmtLakh(-plan.teachingLakh, 2)}</td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Marketing cost</td>
+                <td style={tdNum(T)}>{fmtLakh(-plan.marketingLakh, 2)}</td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Admin cost</td>
+                <td style={tdNum(T)}>{fmtLakh(-plan.adminLakh, 2)}</td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Rent &amp; other fixed overheads</td>
+                <td style={tdNum(T)}>{fmtLakh(-(plan.rentAnnualLakh + plan.otherFixedAnnualLakh), 2)}</td>
+              </tr>
+              <tr style={{ fontWeight: 700 }}>
+                <td style={td(T)}>EBITDA / Operating Surplus</td>
+                <td style={tdNum(T)}>
+                  {fmtLakh(plan.ebitda, 2)} <span style={{ fontWeight: 400, color: T.muted }}>({fmtPct(plan.ebitdaMargin)})</span>
+                </td>
+              </tr>
+              <tr>
+                <td style={td(T)}>
+                  Term loan interest (PNB, ₹{LOAN_PRINCIPAL_L}L @ {LOAN_RATE_PCT}%)
+                </td>
+                <td style={tdNum(T)}>{fmtLakh(-plan.termLoanInterest, 2)}</td>
+              </tr>
+              <tr>
+                <td style={td(T)}>
+                  CC interest (₹{CC_USED_L}L utilised @ {CC_RATE_PCT}%, of ₹1.25Cr limit)
+                </td>
+                <td style={tdNum(T)}>{fmtLakh(-plan.ccInterest, 2)}</td>
+              </tr>
+              <tr style={{ fontWeight: 700 }}>
+                <td style={td(T)}>Profit Before Tax</td>
+                <td style={tdNum(T)}>{fmtLakh(plan.pbt, 2)}</td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Estimated tax (illustrative @ {assumptions.tax_rate}% of PBT)</td>
+                <td style={tdNum(T)}>{fmtLakh(-plan.taxAmount, 2)}</td>
+              </tr>
+              <tr style={{ fontWeight: 700 }}>
+                <td style={td(T)}>Profit After Tax (illustrative)</td>
+                <td style={tdNum(T)}>{fmtLakh(plan.profitAfterTax, 2)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </Section>
+
+        <Section T={T} title="Marketing Budget & Channel Split" kicker="Plan">
+          <table style={tableStyle(T)}>
+            <thead>
+              <tr>
+                <th style={th(T)}>Channel</th>
+                <th style={thNum(T)}>Split %</th>
+                <th style={thNum(T)}>Budget (₹L)</th>
+                <th style={th(T)}>Primary KPI</th>
+              </tr>
+            </thead>
+            <tbody>
+              {CHANNELS.map((c) => (
+                <tr key={c.name}>
+                  <td style={td(T)}>{c.name}</td>
+                  <td style={tdNum(T)}>{fmtPct(c.pct, 0)}</td>
+                  <td style={tdNum(T)}>{fmtLakh(c.pct * plan.marketingLakh, 2)}</td>
+                  <td style={td(T)}>{c.kpi}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Section>
+
+        <Section T={T} title="Break-even Analysis" kicker="Sensitivity">
+          <table style={tableStyle(T)}>
+            <tbody>
+              <tr>
+                <td style={td(T)}>Blended ARPU</td>
+                <td style={tdNum(T)}>{fmtINR(plan.blendedArpu)}</td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Contribution margin (1 &minus; teaching% &minus; marketing% &minus; admin%)</td>
+                <td style={tdNum(T)}>{fmtPct(plan.contributionMarginPct)}</td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Annual fixed cost (Rent + Other overheads)</td>
+                <td style={tdNum(T)}>{fmtLakh(plan.fixedForBreakevenLakh, 2)} L</td>
+              </tr>
+              <tr style={{ fontWeight: 700 }}>
+                <td style={td(T)}>Break-even admissions</td>
+                <td style={tdNum(T)}>{plan.breakevenStudents != null ? plan.breakevenStudents : "—"}</td>
+              </tr>
+              <tr>
+                <td style={td(T)}>Operating profit at {plan.totalStudents} students</td>
+                <td style={tdNum(T)}>{fmtLakh(plan.ebitda, 2)} L</td>
+              </tr>
+            </tbody>
+          </table>
+          <RagChartBlock T={T} title="Operating profit vs admissions — red below break-even, green above" status={{ cls: "good", label: "" }} hideBadge>
+            <ThresholdLineChart T={T} xLabels={beXs.map(String)} values={beYs} />
+          </RagChartBlock>
+        </Section>
+
+        <Section T={T} title="Monthly Operating Plan (FY27 ramp)" kicker="Plan">
+          <table style={tableStyle(T)}>
+            <thead>
+              <tr>
+                <th style={th(T)}>Month</th>
+                <th style={thNum(T)}>New Enrolments</th>
+                <th style={thNum(T)}>Cumulative</th>
+                <th style={thNum(T)}>Revenue (₹L)</th>
+                <th style={thNum(T)}>Operating Surplus (₹L)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {monthlyRows.map((r) => (
+                <tr key={r.name}>
+                  <td style={td(T)}>{r.name}</td>
+                  <td style={tdNum(T)}>{r.add}</td>
+                  <td style={tdNum(T)}>{r.cum}</td>
+                  <td style={tdNum(T)}>{fmtLakh(r.revenue, 2)}</td>
+                  <td style={{ ...tdNum(T), color: r.surplus >= 0 ? T.good : T.critical, fontWeight: 600 }}>{fmtLakh(r.surplus, 2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <RagChartBlock T={T} title="Monthly operating surplus (₹L) — green surplus, red deficit" status={{ cls: "good", label: "" }} hideBadge>
+            <SurplusBarChart T={T} labels={monthlyRows.map((r) => r.name)} values={monthlyRows.map((r) => r.surplus)} />
+          </RagChartBlock>
+        </Section>
+
+        <Section T={T} title="Management AOP Scorecard" kicker="Coaching-industry layer">
+          <table style={tableStyle(T)}>
+            <thead>
+              <tr>
+                <th style={th(T)}>Pillar</th>
+                <th style={th(T)}>FY27 Target</th>
+                <th style={th(T)}>Primary KPI</th>
+                <th style={thNum(T)}>Actual</th>
+                <th style={th(T)}>Status</th>
+                <th style={th(T)}>Owner</th>
+                <th style={th(T)}>Review</th>
+              </tr>
+            </thead>
+            <tbody>
+              {scoreRows.map((r, i) => (
+                <tr key={i}>
+                  <td style={td(T)}>{r.label}</td>
+                  <td style={td(T)}>{r.target}</td>
+                  <td style={td(T)}>{r.kpi}</td>
+                  <td style={tdNum(T)}>{r.actual}</td>
+                  <td style={td(T)}>
+                    <Badge T={T} rag={r.rag} />
+                  </td>
+                  <td style={td(T)}>{r.owner}</td>
+                  <td style={td(T)}>{r.freq}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Section>
+
+        <Section T={T} title="Admissions Funnel & CAC Plan" kicker="Acquisition">
+          <table style={tableStyle(T)}>
+            <thead>
+              <tr>
+                <th style={th(T)}>Funnel Stage</th>
+                <th style={thNum(T)}>Target Volume</th>
+                <th style={th(T)}>Conversion</th>
+                <th style={thNum(T)}>Actual</th>
+                <th style={th(T)}>KPI</th>
+                <th style={th(T)}>Owner</th>
+              </tr>
+            </thead>
+            <tbody>
+              {FUNNEL.map((f, i) => (
+                <tr key={f.stage}>
+                  <td style={td(T)}>{f.stage}</td>
+                  <td style={tdNum(T)}>{f.target}</td>
+                  <td style={td(T)}>{f.conv}</td>
+                  <td style={tdNum(T)}>{i === FUNNEL.length - 1 ? act.totals.students : "—"}</td>
+                  <td style={td(T)}>{f.kpi}</td>
+                  <td style={td(T)}>{f.owner}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Section>
+
+        <Section T={T} title="Batch Capacity, Faculty Utilisation & Staffing Plan" kicker="Operations">
+          <table style={tableStyle(T)}>
+            <thead>
+              <tr>
+                <th style={th(T)}>Metric</th>
+                <th style={th(T)}>Planning Assumption</th>
+                <th style={th(T)}>FY27 Target</th>
+                <th style={th(T)}>Trigger to Hire</th>
+                <th style={th(T)}>Trigger to Consolidate</th>
+                <th style={th(T)}>Owner</th>
+                <th style={th(T)}>Frequency</th>
+              </tr>
+            </thead>
+            <tbody>
+              {CAPACITY.map((c, i) => (
+                <tr key={i}>
+                  {c.map((v, j) => (
+                    <td style={td(T)} key={j}>
+                      {v}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Section>
+
+        <Section T={T} title="Collections, Working Capital & Cash Discipline" kicker="Cash">
+          <table style={tableStyle(T)}>
+            <thead>
+              <tr>
+                <th style={th(T)}>KPI</th>
+                <th style={th(T)}>Target</th>
+                <th style={th(T)}>Formula / Definition</th>
+                <th style={thNum(T)}>Actual</th>
+                <th style={th(T)}>Status</th>
+                <th style={th(T)}>Owner</th>
+                <th style={th(T)}>Review</th>
+              </tr>
+            </thead>
+            <tbody>
+              {collRows.map((r, i) => (
+                <tr key={i}>
+                  <td style={td(T)}>{r.label}</td>
+                  <td style={td(T)}>{r.target}</td>
+                  <td style={td(T)}>{r.kpi}</td>
+                  <td style={tdNum(T)}>{r.actual}</td>
+                  <td style={td(T)}>
+                    <Badge T={T} rag={r.rag} />
+                  </td>
+                  <td style={td(T)}>{r.owner}</td>
+                  <td style={td(T)}>{r.freq}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Section>
+
+        <Section T={T} title="Scenario Planning & Risk Register" kicker="Scenario planning">
+          <table style={tableStyle(T)}>
+            <thead>
+              <tr>
+                <th style={th(T)}>Scenario</th>
+                <th style={thNum(T)}>Admissions</th>
+                <th style={thNum(T)}>Blended ARPU</th>
+                <th style={thNum(T)}>Revenue ₹Cr</th>
+                <th style={thNum(T)}>Marketing ₹L</th>
+                <th style={thNum(T)}>Operating Profit ₹L</th>
+                <th style={th(T)}>Management Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {SCENARIOS.map((s) => {
+                const r = scenarioProfit(s.students, s.arpu);
+                return (
+                  <tr key={s.label}>
+                    <td style={td(T)}>{s.label}</td>
+                    <td style={tdNum(T)}>{s.students}</td>
+                    <td style={tdNum(T)}>{fmtINR(s.arpu)}</td>
+                    <td style={tdNum(T)}>{fmtLakh(r.revenueLakh / 100, 2)}</td>
+                    <td style={tdNum(T)}>{fmtLakh(r.marketingLakh, 2)}</td>
+                    <td style={{ ...tdNum(T), color: r.profit >= 0 ? T.good : T.critical, fontWeight: 600 }}>{fmtLakh(r.profit, 2)}</td>
+                    <td style={td(T)}>{s.action}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <table style={{ ...tableStyle(T), marginTop: 16 }}>
+            <thead>
+              <tr>
+                <th style={th(T)}>Risk</th>
+                <th style={th(T)}>Probability</th>
+                <th style={th(T)}>Impact</th>
+                <th style={th(T)}>Early Warning</th>
+                <th style={th(T)}>Mitigation</th>
+                <th style={th(T)}>Owner</th>
+              </tr>
+            </thead>
+            <tbody>
+              {RISK_REGISTER.map((r, i) => (
+                <tr key={i}>
+                  {r.map((v, j) => (
+                    <td style={td(T)} key={j}>
+                      {v}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Section>
+
+        <Section T={T} title="What Large Coaching Operators Track" kicker="Reference">
+          <p style={hintStyle(T)}>
+            Management-design lessons from how larger operators run their numbers &mdash; not a claim that S-CUBUS should
+            copy another company&rsquo;s exact margins or cost ratios.
+          </p>
+          <table style={tableStyle(T)}>
+            <thead>
+              <tr>
+                <th style={th(T)}>Area</th>
+                <th style={th(T)}>What to track</th>
+                <th style={th(T)}>S-CUBUS action</th>
+                <th style={th(T)}>Industry evidence / rationale</th>
+              </tr>
+            </thead>
+            <tbody>
+              {BENCHMARKS.map((b, i) => (
+                <tr key={i}>
+                  {b.map((v, j) => (
+                    <td style={td(T)} key={j}>
+                      {v}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Section>
+
+        <p style={{ fontSize: 12, color: T.muted, marginTop: 8 }}>
+          The Plan figures on this page are read live from the Annual Plan assumptions table; the Actuals are read live
+          from admissions. If your Annual Plan page computes its own P&amp;L with a different formula than the one used
+          here, let me know and I&rsquo;ll align the two exactly.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function Section({ T, title, kicker, children }: { T: Theme; title: string; kicker: string; children: React.ReactNode }) {
+  return (
+    <div style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: 14, padding: "20px 22px", marginBottom: 22 }}>
+      <div style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: 0.4, color: T.muted, fontWeight: 600 }}>{kicker}</div>
+      <h2 style={{ fontSize: 16, margin: "0 0 14px", color: T.textPrimary }}>{title}</h2>
+      {children}
+    </div>
+  );
+}
+
+function Tile({ T, label, value, sub, rag }: { T: Theme; label: string; value: string; sub?: string; rag?: Rag }) {
+  return (
+    <div style={{ border: `1px solid ${T.border}`, borderRadius: 10, padding: "10px 14px", position: "relative" }}>
+      <div style={{ fontSize: 11, textTransform: "uppercase", color: T.muted, letterSpacing: 0.3 }}>{label}</div>
+      <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2, color: T.textPrimary }}>{value}</div>
+      {sub && <div style={{ fontSize: 11, color: T.muted, marginTop: 1 }}>{sub}</div>}
+      {rag && (
+        <div style={{ position: "absolute", top: 10, right: 10, width: 8, height: 8, borderRadius: "50%", background: ragColor(T, rag.cls) }} title={rag.label} />
+      )}
+    </div>
+  );
+}
+
+function Badge({ T, rag }: { T: Theme; rag: Rag }) {
+  const bg = rag.cls === "good" ? T.badgeGoodBg : rag.cls === "warning" ? T.badgeWarnBg : T.badgeCritBg;
+  const fg = rag.cls === "good" ? T.successText : rag.cls === "warning" ? "#8a5a00" : T.critical;
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 600, padding: "3px 9px", borderRadius: 999, background: bg, color: fg, whiteSpace: "nowrap" }}>
+      <span style={{ width: 6, height: 6, borderRadius: "50%", background: ragColor(T, rag.cls), flexShrink: 0 }} />
+      {rag.label}
+    </span>
+  );
+}
+
+function RagChartBlock({ T, title, status, children, hideBadge }: { T: Theme; title: string; status: Rag; children: React.ReactNode; hideBadge?: boolean }) {
+  return (
+    <div style={{ marginTop: 18, marginBottom: 6 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12.5, color: T.textSecondary, marginBottom: 8, flexWrap: "wrap" }}>
+        <span>{title}</span>
+        {!hideBadge && <Badge T={T} rag={status} />}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function LineChart({
+  T,
+  xLabels,
+  expected,
+  actual,
+  height = 200,
+  includeZero
+}: {
+  T: Theme;
+  xLabels: string[];
+  expected: { name: string; values: (number | null)[] };
+  actual: { name: string; values: (number | null)[]; status: RagCls };
+  height?: number;
+  includeZero?: boolean;
+}) {
+  const W = 1000;
+  const H = height;
+  const padL = 10;
+  const padR = 10;
+  const padT = 14;
+  const padB = 30;
+  const innerW = W - padL - padR;
+  const innerH = H - padT - padB;
+  const allVals: number[] = [];
+  expected.values.forEach((v) => { if (v != null && !isNaN(v)) allVals.push(v); });
+  actual.values.forEach((v) => { if (v != null && !isNaN(v)) allVals.push(v); });
+  if (includeZero) allVals.push(0);
+  let maxV = Math.max(0, ...allVals);
+  let minV = Math.min(0, ...allVals);
+  if (maxV === minV) maxV += 1;
+  const range = maxV - minV;
+  const n = xLabels.length;
+  const xPos = (i: number) => padL + (n <= 1 ? 0 : (i / (n - 1)) * innerW);
+  const yPos = (v: number) => padT + innerH - ((v - minV) / range) * innerH;
+  const labelStep = Math.max(1, Math.ceil(n / 14));
+  const actualColor = ragColor(T, actual.status);
+
+  function runs(values: (number | null)[]) {
+    const out: number[][] = [];
+    let cur: number[] = [];
+    values.forEach((v, i) => {
+      if (v == null || isNaN(v)) {
+        if (cur.length) {
+          out.push(cur);
+          cur = [];
+        }
+      } else cur.push(i);
+    });
+    if (cur.length) out.push(cur);
+    return out;
+  }
+
+  return (
+    <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+      {minV < 0 && maxV > 0 && <line x1={padL} y1={yPos(0)} x2={W - padR} y2={yPos(0)} stroke={T.gridline} strokeWidth={1} strokeDasharray="4,4" />}
+      {runs(expected.values).map((run, ri) => (
+        <polyline key={"exp" + ri} points={run.map((i) => `${xPos(i)},${yPos(expected.values[i] as number)}`).join(" ")} fill="none" stroke={T.baseline} strokeWidth={2} strokeDasharray="5,4" strokeLinejoin="round" strokeLinecap="round" />
+      ))}
+      {runs(actual.values).map((run, ri) => (
+        <polyline key={"act" + ri} points={run.map((i) => `${xPos(i)},${yPos(actual.values[i] as number)}`).join(" ")} fill="none" stroke={actualColor} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
+      ))}
+      {actual.values.map((v, i) => {
+        if (v == null || isNaN(v)) return null;
+        const isRunEnd = i === n - 1 || actual.values[i + 1] == null || isNaN(actual.values[i + 1] as number);
+        if (i % 2 !== 0 && !isRunEnd) return null;
+        return (
+          <circle key={i} cx={xPos(i)} cy={yPos(v)} r={isRunEnd ? 4.5 : 3} fill={actualColor}>
+            <title>{`${xLabels[i]} — ${actual.name}: ${fmtLakh(v, 1)}`}</title>
+          </circle>
+        );
+      })}
+      {xLabels.map((lab, i) => {
+        if (i % labelStep !== 0 && i !== n - 1) return null;
+        return (
+          <text key={i} x={xPos(i)} y={H - 10} textAnchor="middle" fontSize="10.5" fill={T.muted}>
+            {lab}
+          </text>
+        );
+      })}
+      <g transform={`translate(${padL}, ${padT})`}>
+        <line x1={0} y1={-4} x2={16} y2={-4} stroke={T.baseline} strokeWidth={2} strokeDasharray="5,4" />
+        <text x={20} y={0} fontSize="10.5" fill={T.textSecondary}>
+          Expected
+        </text>
+        <line x1={100} y1={-4} x2={116} y2={-4} stroke={actualColor} strokeWidth={2.5} />
+        <text x={120} y={0} fontSize="10.5" fill={T.textSecondary}>
+          Actual
+        </text>
+      </g>
+    </svg>
+  );
+}
+
+function ThresholdLineChart({ T, xLabels, values }: { T: Theme; xLabels: string[]; values: number[] }) {
+  const W = 1000;
+  const H = 190;
+  const padL = 10;
+  const padR = 10;
+  const padT = 14;
+  const padB = 30;
+  const innerW = W - padL - padR;
+  const innerH = H - padT - padB;
+  const maxV = Math.max(0, ...values);
+  const minV = Math.min(0, ...values);
+  const range = maxV - minV || 1;
+  const n = values.length;
+  const xPos = (i: number) => padL + (n <= 1 ? 0 : (i / (n - 1)) * innerW);
+  const yPos = (v: number) => padT + innerH - ((v - minV) / range) * innerH;
+  const crossIdx = values.findIndex((v) => v >= 0);
+  const negRun = crossIdx <= 0 ? values.map((_, i) => i).filter((i) => i <= Math.max(0, crossIdx)) : Array.from({ length: crossIdx + 1 }, (_, i) => i);
+  const posRun = Array.from({ length: n - Math.max(0, crossIdx) }, (_, i) => i + Math.max(0, crossIdx));
+  const labelStep = Math.max(1, Math.ceil(n / 10));
+  return (
+    <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+      {minV < 0 && maxV > 0 && <line x1={padL} y1={yPos(0)} x2={W - padR} y2={yPos(0)} stroke={T.gridline} strokeWidth={1} strokeDasharray="4,4" />}
+      <polyline points={negRun.map((i) => `${xPos(i)},${yPos(values[i])}`).join(" ")} fill="none" stroke={T.critical} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
+      <polyline points={posRun.map((i) => `${xPos(i)},${yPos(values[i])}`).join(" ")} fill="none" stroke={T.good} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
+      {xLabels.map((lab, i) => {
+        if (i % labelStep !== 0 && i !== n - 1) return null;
+        return (
+          <text key={i} x={xPos(i)} y={H - 10} textAnchor="middle" fontSize="10" fill={T.muted}>
+            {lab}
+          </text>
+        );
+      })}
+      <g transform={`translate(${padL}, ${padT})`}>
+        <line x1={0} y1={-4} x2={16} y2={-4} stroke={T.critical} strokeWidth={2.5} />
+        <text x={20} y={0} fontSize="10.5" fill={T.textSecondary}>
+          Below break-even
+        </text>
+        <line x1={150} y1={-4} x2={166} y2={-4} stroke={T.good} strokeWidth={2.5} />
+        <text x={170} y={0} fontSize="10.5" fill={T.textSecondary}>
+          Above break-even
+        </text>
+      </g>
+    </svg>
+  );
+}
+
+function SurplusBarChart({ T, labels, values }: { T: Theme; labels: string[]; values: number[] }) {
+  const W = 1000;
+  const H = 180;
+  const padL = 10;
+  const padR = 10;
+  const padT = 10;
+  const padB = 26;
+  const innerW = W - padL - padR;
+  const innerH = H - padT - padB;
+  const maxAbs = Math.max(1, ...values.map((v) => Math.abs(v)));
+  const zeroY = padT + innerH / 2;
+  const n = labels.length;
+  const gap = 10;
+  const bw = (innerW - gap * (n - 1)) / n;
+  return (
+    <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+      <line x1={padL} y1={zeroY} x2={W - padR} y2={zeroY} stroke={T.baseline} strokeWidth={1} />
+      {values.map((v, i) => {
+        const h = (Math.abs(v) / maxAbs) * (innerH / 2 - 4);
+        const x = padL + i * (bw + gap);
+        const y = v >= 0 ? zeroY - h : zeroY;
+        const color = v >= 0 ? T.good : T.critical;
+        return (
+          <g key={i}>
+            <rect x={x} y={y} width={bw} height={Math.max(h, 1)} rx={3} ry={3} fill={color}>
+              <title>{`${labels[i]}: ${fmtLakh(v, 2)} L`}</title>
+            </rect>
+            <text x={x + bw / 2} y={H - 10} textAnchor="middle" fontSize="10.5" fill={T.muted}>
+              {labels[i]}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function GroupedBarChart({
+  T,
+  labels,
+  planValues,
+  actualValues,
+  actualStatus
+}: {
+  T: Theme;
+  labels: string[];
+  planValues: number[];
+  actualValues: number[];
+  actualStatus: RagCls[];
+}) {
+  const W = 1000;
+  const H = 190;
+  const padL = 10;
+  const padR = 10;
+  const padT = 20;
+  const padB = 30;
+  const innerW = W - padL - padR;
+  const innerH = H - padT - padB;
+  const allVals = [...planValues, ...actualValues, 0];
+  const maxV = Math.max(...allVals);
+  const minV = Math.min(...allVals);
+  const range = maxV - minV || 1;
+  const zeroY = padT + innerH - ((0 - minV) / range) * innerH;
+  const n = labels.length;
+  const groupGap = 28;
+  const groupW = (innerW - groupGap * (n - 1)) / n;
+  const barW = groupW / 2 - 4;
+  return (
+    <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+      <line x1={padL} y1={zeroY} x2={W - padR} y2={zeroY} stroke={T.baseline} strokeWidth={1} />
+      {labels.map((lab, i) => {
+        const gx = padL + i * (groupW + groupGap);
+        const pv = planValues[i];
+        const av = actualValues[i];
+        const py = padT + innerH - ((pv - minV) / range) * innerH;
+        const ay = padT + innerH - ((av - minV) / range) * innerH;
+        const ph = Math.abs(zeroY - py);
+        const ah = Math.abs(zeroY - ay);
+        const color = ragColor(T, actualStatus[i]);
+        return (
+          <g key={lab}>
+            <rect x={gx} y={Math.min(py, zeroY)} width={barW} height={Math.max(ph, 1)} rx={3} fill={T.baseline}>
+              <title>{`${lab} — Plan: ${fmtLakh(pv, 2)} L`}</title>
+            </rect>
+            <rect x={gx + barW + 8} y={Math.min(ay, zeroY)} width={barW} height={Math.max(ah, 1)} rx={3} fill={color}>
+              <title>{`${lab} — Actual: ${fmtLakh(av, 2)} L`}</title>
+            </rect>
+            <text x={gx + groupW / 2} y={H - 10} textAnchor="middle" fontSize="11" fill={T.muted}>
+              {lab}
+            </text>
+          </g>
+        );
+      })}
+      <g transform={`translate(${padL}, 2)`}>
+        <rect x={0} y={0} width={12} height={12} rx={2} fill={T.baseline} />
+        <text x={16} y={10} fontSize="10.5" fill={T.textSecondary}>
+          Plan (to date)
+        </text>
+        <rect x={110} y={0} width={12} height={12} rx={2} fill={T.good} />
+        <text x={126} y={10} fontSize="10.5" fill={T.textSecondary}>
+          Actual (coloured by status)
+        </text>
+      </g>
+    </svg>
+  );
+}
+
+function tableStyle(T: Theme): CSSProperties {
+  return { width: "100%", borderCollapse: "collapse", fontSize: 13.5, color: T.textPrimary };
+}
+function th(T: Theme): CSSProperties {
+  return { textAlign: "left", padding: "7px 10px", borderBottom: `1px solid ${T.gridline}`, fontSize: 11.5, textTransform: "uppercase", color: T.muted };
+}
+function thNum(T: Theme): CSSProperties {
+  return { ...th(T), textAlign: "right" };
+}
+function td(T: Theme): CSSProperties {
+  return { padding: "7px 10px", borderBottom: `1px solid ${T.gridline}` };
+}
+function tdNum(T: Theme): CSSProperties {
+  return { ...td(T), textAlign: "right", fontVariantNumeric: "tabular-nums" };
+}
+function hintStyle(T: Theme): CSSProperties {
+  return { fontSize: 13, color: T.textSecondary, margin: "4px 0 16px", lineHeight: 1.5 };
+}
+function noteStyle(T: Theme): CSSProperties {
+  return { fontSize: 12.5, color: T.muted, marginTop: 10, lineHeight: 1.5 };
+}
